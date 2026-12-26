@@ -2,13 +2,10 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const accountId = process.env.CF_ACCOUNT_ID;
 const token = process.env.CF_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN;
-const domain = (process.env.MAIL_DOMAIN || "").trim().toLowerCase();
+let domain = (process.env.MAIL_DOMAIN || "").trim().toLowerCase();
 
-if (!accountId || !token || !domain) {
-  throw new Error("需要设置 CF_ACCOUNT_ID、CF_API_TOKEN 和 MAIL_DOMAIN。MAIL_DOMAIN 需为已接入 Cloudflare DNS 的域名。");
-}
-if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
-  throw new Error(`MAIL_DOMAIN 看起来不是有效域名：${domain}`);
+if (!accountId || !token) {
+  throw new Error("需要设置 CF_ACCOUNT_ID 和 CF_API_TOKEN。MAIL_DOMAIN 可省略，账户只有一个活动域名时会自动识别。");
 }
 
 const apiBase = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
@@ -28,6 +25,25 @@ async function api(path, options = {}) {
   }
   return body.result;
 }
+
+const zoneResponse = await fetch(`https://api.cloudflare.com/client/v4/zones?account.id=${encodeURIComponent(accountId)}&status=active&per_page=100`, {
+  headers: { Authorization: `Bearer ${token}` },
+});
+const zoneBody = await zoneResponse.json().catch(() => ({}));
+if (!zoneResponse.ok || zoneBody.success === false) {
+  const detail = (zoneBody.errors || []).map((item) => item.message).join("; ") || zoneResponse.statusText;
+  throw new Error(`读取 Cloudflare 域名失败：${detail}`);
+}
+const zones = (zoneBody.result || []).map((zone) => zone.name.toLowerCase());
+if (!domain) {
+  if (zones.length === 1) domain = zones[0];
+  else if (zones.length === 0) throw new Error("此账户没有活动域名，请先将域名接入 Cloudflare DNS。");
+  else throw new Error(`发现多个活动域名（${zones.join("、")}），请设置 MAIL_DOMAIN 指定收件域名。`);
+}
+if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
+  throw new Error(`MAIL_DOMAIN 看起来不是有效域名：${domain}`);
+}
+if (!zones.includes(domain)) throw new Error(`域名 ${domain} 不在当前 Cloudflare 账户的活动域名中。`);
 
 async function ensureD1(name) {
   const databases = await api("/d1/database?per_page=100");
@@ -60,11 +76,11 @@ await ensureR2("cfmail-mail");
 const configPath = new URL("../wrangler.jsonc", import.meta.url);
 const config = JSON.parse(await readFile(configPath, "utf8"));
 config.vars = { ...config.vars, MAIL_DOMAIN: domain };
-config.routes = [{ pattern: `inbox.${domain}/*`, zone_name: domain }];
+config.routes = [{ pattern: `mail.${domain}/*`, zone_name: domain }];
 config.addresses = [`*@${domain}`];
 config.d1_databases = config.d1_databases.map((binding) =>
   binding.database_name === "cfmail-db" ? { ...binding, database_id: database.uuid } : binding,
 );
 await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
 console.log(`Cloudflare 资源已就绪：D1 cfmail-db (${database.uuid})、R2 cfmail-mail。`);
-console.log(`已配置 Worker 路由 inbox.${domain}/* 和收件 catch-all *@${domain}。`);
+console.log(`已配置 Worker 路由 mail.${domain}/* 和收件 catch-all *@${domain}。`);

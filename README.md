@@ -26,20 +26,16 @@ Worker 在 `http://127.0.0.1:8787` 提供 API。Email Worker 的实际收件事�
 ### 第一次部署
 
 1. 在 Cloudflare DNS 中确认域名已接入。先检查是否已有 MX 记录或其他邮件服务。Email Routing 的启用过程可能需要调整 MX/SPF 记录，避免覆盖现有收件服务。
-2. 在 Cloudflare Zero Trust 中创建 Self-hosted Access 应用，域名设为 `inbox.<你的域名>`，登录方式启用 One-time PIN，并通过 Allow policy 只允许你的登录邮箱。后台用邮箱验证码登录，不需要 Cloudflare 账号。
+2. 在 Cloudflare Zero Trust 中创建 Self-hosted Access 应用，域名设为 `mail.<你的域名>`，登录方式启用 One-time PIN，并通过 Allow policy 只允许你的登录邮箱。默认会话时长为 24 小时，可以设置到最长一个月。后台用邮箱验证码登录，不需要 Cloudflare 账号。
 3. 在 Cloudflare Email Routing 中为该域名启用收件。首次配置按 Cloudflare 页面提示检查 DNS。GitHub Actions 部署时 Wrangler 会依据配置管理 `*@<你的域名>` catch-all 并将邮件送入 Worker。
-4. 在 GitHub 仓库 Settings → Secrets and variables → Actions 添加：
-   - Secret `CF_API_TOKEN`，需要 Worker、D1、R2、Zone/Email Routing 管理所需权限。
-   - Secret `CF_ACCOUNT_ID`。
-   - Variable `MAIL_DOMAIN`，填入已接入的根域名，例如 `samplemail.net`。
-   - Variable `ACCESS_READY`，仅在 Access 应用与 Allow policy 已生效后设为 `true`。
-5. 推送到 `main`，或在 Actions 手动运行 `Deploy cfmail`。工作流会自动确保 D1 `cfmail-db` 和 R2 `cfmail-mail` 存在，写入域名、D1 ID、Worker 路由和邮件 catch-all 配置，应用远端 migration，再构建并部署。
+4. 在 GitHub 仓库 Settings → Secrets and variables → Actions 配置 Secret `CF_API_TOKEN` 和 Variable `CF_ACCOUNT_ID`。账户 ID 不是凭据，可以放在 Variable。若 Cloudflare 账户只有一个活动域名，`MAIL_DOMAIN` 会自动识别。账户有多个活动域名时，再添加 Variable `MAIL_DOMAIN` 指定收件域名。
+5. 确认 `mail.<你的域名>` 的 Access 应用与 Allow policy 已生效，再推送到 `main`，或在 Actions 手动运行 `Deploy cfmail`。工作流会自动确保 D1 `cfmail-db` 和 R2 `cfmail-mail` 存在，写入域名、D1 ID、Worker 路由和邮件 catch-all 配置，应用远端 migration，再构建并部署。
 
-`ACCESS_READY` 是首次部署保护开关。它避免工作流在 Access 尚未配置时发布公开入口。此仓库没有 Cloudflare 凭据，因此自动化在配置 GitHub Secrets 和 Variables 后才会真正执行。
+先设置 Access 再部署即可，不需要额外的 `ACCESS_READY` 变量。GitHub Actions 需要一个 Cloudflare API Token 来自动创建 D1/R2 并部署。也可以改用 Cloudflare Workers Builds 的 GitHub 集成，由 Cloudflare 管理构建凭据。
 
 ### 本机手动部署
 
-设置 `CF_API_TOKEN`、`CF_ACCOUNT_ID`、`MAIL_DOMAIN` 环境变量后运行：
+设置 `CF_API_TOKEN`、`CF_ACCOUNT_ID` 环境变量后运行。若账户有多个活动域名，再设置 `MAIL_DOMAIN`：
 
 ```sh
 npm run cloudflare:bootstrap

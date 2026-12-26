@@ -7,8 +7,6 @@ on:
 
 jobs:
   deploy:
-    # Set ACCESS_READY=true only after the Access application protects inbox.<domain>.
-    if: ${{ vars.ACCESS_READY == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -22,15 +20,15 @@ jobs:
         run: npm run cloudflare:bootstrap
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
           MAIL_DOMAIN: ${{ vars.MAIL_DOMAIN }}
       - name: Apply remote D1 migrations
         run: npm run db:remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
       - name: Build and deploy Worker
         run: npm run deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
