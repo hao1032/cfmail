@@ -4,7 +4,7 @@ interface Env {
   DB: D1Database;
   MAIL: R2Bucket;
   ASSETS: Fetcher;
-  MAIL_DOMAIN: string;
+  MAIL_DOMAIN?: string;
 }
 
 type MailboxRow = { id: string; local_part: string; address: string; active: number; created_at: string; unread_count?: number };
@@ -15,6 +15,13 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const error = (message: string, status = 400) => json({ error: message }, status);
 const id = () => crypto.randomUUID();
 const localPartPattern = /^[a-z0-9][a-z0-9._+-]{0,63}$/i;
+
+function mailDomain(request: Request, env: Env) {
+  const configured = env.MAIL_DOMAIN?.trim().toLowerCase();
+  if (configured) return configured;
+  const hostname = new URL(request.url).hostname.toLowerCase();
+  return hostname.startsWith("mail.") ? hostname.slice("mail.".length) : "";
+}
 
 function mailboxView(row: MailboxRow) {
   return { id: row.id, localPart: row.local_part, address: row.address, active: Boolean(row.active), unreadCount: Number(row.unread_count || 0), createdAt: row.created_at };
@@ -37,7 +44,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
   if (request.method === "GET" && path[0] === "config" && path.length === 1) {
-    return env.MAIL_DOMAIN ? json({ domain: env.MAIL_DOMAIN.toLowerCase() }) : error("MAIL_DOMAIN 尚未配置", 503);
+    const domain = mailDomain(request, env);
+    return domain ? json({ domain }) : error("无法从当前主机名读取收件域名", 503);
   }
   if (path[0] === "mailboxes") {
     if (request.method === "GET" && path.length === 1) {
@@ -50,7 +58,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       let body: { localPart?: unknown };
       try { body = await request.json() as { localPart?: unknown }; } catch { return error("请求内容不是有效 JSON"); }
       const localPart = typeof body.localPart === "string" ? body.localPart.trim().toLowerCase() : "";
-      const domain = env.MAIL_DOMAIN?.trim().toLowerCase();
+      const domain = mailDomain(request, env);
       if (!domain || !/^[a-z0-9.-]+$/.test(domain)) return error("请先配置有效的 MAIL_DOMAIN", 503);
       if (!localPartPattern.test(localPart)) return error("地址部分格式无效", 400);
       const mailboxId = id();

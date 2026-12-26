@@ -9,10 +9,9 @@
     "typecheck": "tsc --noEmit",
     "worker:dev": "wrangler dev",
     "deploy": "npm run build && wrangler deploy",
+    "deploy:cloudflare": "npm run build && wrangler deploy && wrangler d1 migrations apply cfmail-db --remote",
     "db:local": "wrangler d1 migrations apply cfmail-db --local",
-    "db:remote": "wrangler d1 migrations apply cfmail-db --remote",
-    "bucket:create": "wrangler r2 bucket create cfmail-mail",
-    "cloudflare:bootstrap": "node scripts/bootstrap-cloudflare.mjs"
+    "db:remote": "wrangler d1 migrations apply cfmail-db --remote"
   },
   "dependencies": {
     "postal-mime": "^2.4.3",
