@@ -86,7 +86,8 @@ Wrangler 配置中的 D1 保留数据库名但不写 `database_id`，R2 binding 
 4. R2 页面应出现 Cloudflare 为 `cfmail` Worker 创建的 bucket。应用通过私有 Worker binding 访问它，不要开启公开 `r2.dev` URL。
 5. 浏览器打开 `https://mail.example.com`。先看到 Access 登录页，输入 Allow policy 中的邮箱并用验证码登录，成功后应显示收件台。
 6. 点“我的地址”旁边的 `+` 建一个临时地址，例如 `check`。从另一个邮箱发信到 `check@example.com`。收件台刷新后应出现邮件。再发一封带附件的测试邮件并验证正文、附件下载。
-7. Email Routing → Routing Rules 应显示 Active catch-all，动作目标为 `cfmail`。之后新建的 UI 地址会自动由 catch-all 交给 Worker，Worker 只接受 D1 中已创建且未暂停的地址。
+7. 收件台提供每个地址独立的刷新按钮。新邮件只会在手动刷新对应地址后进入当前列表，打开邮件或切换已读状态不会重新加载列表。
+8. Email Routing → Routing Rules 应显示 Active catch-all，动作目标为 `cfmail`。之后新建的 UI 地址会自动由 catch-all 交给 Worker，Worker 只接受 D1 中已创建且未暂停的地址。
 
 ### 常见失败
 
@@ -113,8 +114,8 @@ Email Routing 需要域名使用 Cloudflare DNS。收件 Worker 将未知或暂�
 ## 现有能力
 
 - 单域名下创建多个地址，并可暂停或恢复收件。
-- 邮件列表、按发件人/收件地址/主题搜索、未读筛选、已读状态和删除。
-- 文本和 HTML 正文展示，附件受保护下载。HTML 邮件放在 sandbox iframe 中，并限制外部资源。
+- 邮件列表、按发件人/收件地址/主题搜索、未读筛选、单地址手动刷新、单封或当前收件范围批量已读状态和删除。
+- 文本和 HTML 正文展示，常见图片、视频和文本附件可安全预览，所有附件均可受保护下载。HTML 邮件放在 sandbox iframe 中，并限制外部资源。
 - API 与后台同源，不实现发送、回复、转发或多用户管理。
 
 ## 命令

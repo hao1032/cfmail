@@ -4,6 +4,7 @@ export type Mailbox = {
   address: string;
   active: boolean;
   unreadCount: number;
+  latestAt: string;
   createdAt: string;
 };
 
@@ -32,23 +33,24 @@ export type MailDetail = MailSummary & {
   attachments: Attachment[];
 };
 
-export type MailQuery = {
-  mailboxId?: string;
+export type MailScope = { mailboxId?: string; snapshot: Record<string, string> };
+export type MailQuery = MailScope & {
   search?: string;
   unread?: boolean;
-  page?: number;
+  before?: [string, string];
 };
 
-export type MailPage = { items: MailSummary[]; total: number };
+export type MailPage = { items: MailSummary[]; hasMore: boolean };
 
 export interface MailRepository {
   domain(): Promise<string>;
-  mailboxes(): Promise<Mailbox[]>;
+  mailboxes(id?: string): Promise<Mailbox[]>;
   createMailbox(localPart: string): Promise<Mailbox>;
-  setMailboxActive(id: string, active: boolean): Promise<void>;
+  setMailboxActive(id: string | undefined, active: boolean): Promise<void>;
   messages(query: MailQuery): Promise<MailPage>;
   message(id: string): Promise<MailDetail>;
   setRead(id: string, read: boolean): Promise<void>;
+  markAllRead(scope: MailScope): Promise<void>;
   deleteMessage(id: string): Promise<void>;
   attachmentUrl(messageId: string, attachmentId: string): string;
 }

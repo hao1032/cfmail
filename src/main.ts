@@ -1,212 +1,369 @@
 import "purecss/build/pure-min.css";
 import "./styles.css";
-import { fileSize, repository, senderName } from "./repository";
-import type { Mailbox, MailDetail, MailSummary } from "./types";
+import { matches, repository } from "./repository";
+import { previewType } from "./preview";
+import { button, detailMarkup, download, icon, mailboxRow, messageRow, readButton, shell } from "./ui";
+import type { Attachment, Mailbox, MailDetail, MailPage, MailQuery, MailSummary } from "./types";
 
-const app = document.querySelector<HTMLDivElement>("#app")!;
-const state: { boxes: Mailbox[]; domain: string; selectedBox: string | null; messages: MailSummary[]; selected: MailDetail | null; query: string; unreadOnly: boolean; loading: boolean; modal: boolean; error: string } = {
-  boxes: [], domain: "your-domain.com", selectedBox: null, messages: [], selected: null, query: "", unreadOnly: false, loading: true, modal: false, error: "",
-};
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
-const dateLabel = (value: string) => {
-  const date = new Date(value);
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(date);
-  if (date.getFullYear() === today.getFullYear()) return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(date);
-  return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "short", day: "numeric" }).format(date);
-};
-const fullDate = (value: string) => new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeStyle: "short" }).format(new Date(value));
+const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const app = el("#app");
+app.innerHTML = shell;
+const sidebar = el("#sidebar"), list = el("#list"), reader = el("#reader");
+const search = el<HTMLInputElement>("#search");
+const create = el<HTMLDialogElement>("#create"), preview = el<HTMLDialogElement>("#preview");
+const actionButton = (action: string) => el<HTMLButtonElement>(`[data-action="${action}"]`);
+const emptyPage = (): MailPage => ({ items: [], hasMore: false });
+const cache = new Map<string | undefined, MailPage>();
+const details = new Map<string, MailDetail>();
+const pending = new Set<string>();
+let boxes: Mailbox[] = [];
+let mailboxId: string | undefined;
+let page = emptyPage();
+let selected: MailDetail | undefined;
+let unread = false, refreshing = false, bulk = false, loading = false;
+let listVersion = 0, detailVersion = 0, toastTimer = 0, searchTimer = 0;
+const activeBox = () => boxes.find(box => box.id === mailboxId);
+const inScope = (id: string) => !mailboxId || mailboxId === id;
+const count = () => boxes.reduce((n, box) => n + box.unreadCount, 0);
+const scope = () => ({
+  mailboxId,
+  snapshot: Object.fromEntries(boxes.filter(box => inScope(box.id)).map(box => [box.id, box.latestAt])),
+});
+const errorText = (err: unknown) => err instanceof Error ? err.message : "操作失败，请重试";
+function toast(message: string) {
+  el("#toast").textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { el("#toast").textContent = ""; }, 2600);
+}
 
-let refreshSequence = 0;
-async function refresh(quiet = false) {
-  const sequence = ++refreshSequence;
-  const preserveSearch = document.activeElement?.id === "search";
-  const searchPosition: number | null = preserveSearch ? document.querySelector<HTMLInputElement>("#search")?.selectionStart ?? null : null;
-  state.loading = true;
-  state.error = "";
-  if (!quiet) render();
-  try {
-    const [boxes, domain] = await Promise.all([repository.mailboxes(), repository.domain()]);
-    if (sequence !== refreshSequence) return;
-    state.boxes = boxes;
-    state.domain = domain;
-    const page = await repository.messages({ mailboxId: state.selectedBox || undefined, search: state.query, unread: state.unreadOnly ? true : undefined });
-    if (sequence !== refreshSequence) return;
-    state.messages = page.items;
-    if (state.selected && !state.messages.some((item) => item.id === state.selected!.id)) state.selected = null;
-  } catch (error) {
-    if (sequence !== refreshSequence) return;
-    state.error = error instanceof Error ? error.message : "加载失败";
-  } finally {
-    if (sequence === refreshSequence) {
-      state.loading = false;
-      render();
-      if (preserveSearch) {
-        const input = document.querySelector<HTMLInputElement>("#search");
-        input?.focus();
-        if (searchPosition !== null) input?.setSelectionRange(searchPosition, searchPosition);
-      }
-    }
+function renderSidebar() {
+  const box = activeBox();
+  const active = box?.active ?? boxes.some(item => item.active);
+  const verb = active ? "暂停" : "恢复";
+  const logout = location.hostname.startsWith("mail.")
+    ? `<a class="nav logout" href="/cdn-cgi/access/logout?returnTo=${encodeURIComponent(location.origin + "/")}">${icon("logout")}退出登录</a>` : "";
+  const scroll = sidebar.querySelector(".boxes")?.scrollTop || 0;
+  sidebar.innerHTML = `<header class="brand">${icon("inbox")}收件台
+      ${boxes.length ? `<button data-action="pause" title="${verb}${box ? "此" : "所有"}地址收件">${box ? "" : "全部"}${verb}</button>` : ""}
+      ${button("refresh-all", "refresh", "刷新全部")}${button("close-nav", "close", "收起侧边栏")}
+    </header>
+    <nav>
+      <button class="nav ${!box && !unread ? "current" : ""}" data-action="all">${icon("inbox")}所有邮件</button>
+      <button class="nav ${!box && unread ? "current" : ""}" data-action="unread">${icon("mail")}未读邮件<span class="count">${count() || ""}</span></button>
+    </nav>
+    <div class="section-label">我的地址${button("new", "add", "新增地址")}</div>
+    <div class="boxes">${boxes.map(item => mailboxRow(item, box === item)).join("") || "<p>还没有收件地址</p>"}</div>
+    ${logout}`;
+  el(".boxes").scrollTop = scroll;
+  search.placeholder = box ? `搜索 ${box.localPart} 的邮件` : "搜索发件人、主题或地址";
+  updateTools();
+}
+
+function updateTools() {
+  const writing = bulk || pending.size > 0;
+  for (const node of app.querySelectorAll<HTMLButtonElement>('button[data-action^="refresh"]')) node.disabled = refreshing || writing;
+  actionButton("filter").setAttribute("aria-pressed", String(unread));
+  const all = actionButton("read-all");
+  all.disabled = !!search.value.trim() || writing || refreshing || loading || !(activeBox()?.unreadCount ?? count());
+  all.title = search.value.trim() ? "清除搜索后可全部标为已读" : "全部标为已读";
+  if (selected) {
+    const read = actionButton("read");
+    read.innerHTML = readButton(selected.unread);
+    read.disabled = actionButton("delete").disabled = refreshing || bulk || pending.has(selected.id);
   }
 }
 
-function mailboxMarkup(box: Mailbox) {
-  const active = state.selectedBox === box.id;
-  return `<button class="mailbox-row ${active ? "is-current" : ""}" data-box="${escapeHtml(box.id)}" title="${escapeHtml(box.address)}">
-    <span class="mailbox-dot ${box.active ? "" : "is-muted"}"></span><span class="mailbox-copy"><span>${escapeHtml(box.localPart)}</span></span>
-    ${box.unreadCount ? `<span class="count-pill">${box.unreadCount}</span>` : ""}
-  </button>`;
+function renderList() {
+  list.innerHTML = page.items.map(mail => messageRow(mail, selected?.id === mail.id)).join("")
+    + (page.hasMore ? '<button class="more" data-action="more">加载更多</button>' : "");
+  if (!page.items.length && !page.hasMore) {
+    list.innerHTML = `<div class="empty">${icon("inbox")}${search.value.trim() ? "没有匹配的邮件" : unread ? "暂无未读邮件" : boxes.length ? "暂无邮件，点击刷新查看新邮件" : "请先添加收件地址"}</div>`;
+  }
 }
 
-function messageMarkup(mail: MailSummary) {
-  const selected = state.selected?.id === mail.id;
-  const mailboxName = state.boxes.find((box) => box.id === mail.mailboxId)?.localPart || "收件箱";
-  return `<button class="message-row ${mail.unread ? "is-unread" : ""} ${selected ? "is-selected" : ""}" data-message="${escapeHtml(mail.id)}">
-    <span class="sender-avatar">${escapeHtml(senderName(mail.from).slice(0, 1).toUpperCase())}</span>
-    <span class="message-copy"><span class="message-line"><strong>${escapeHtml(senderName(mail.from))}</strong><span class="mailbox-tag">${escapeHtml(mailboxName)}</span><time>${dateLabel(mail.receivedAt)}</time></span>
-      <span class="message-subject">${escapeHtml(mail.subject || "（无主题）")}</span><span class="message-preview">${escapeHtml(mail.preview)}</span>
-      ${mail.attachmentCount ? `<span class="attachment-hint">▧ ${mail.attachmentCount} 个附件</span>` : ""}
-    </span>
-  </button>`;
+async function loadList(more = false) {
+  clearTimeout(searchTimer);
+  const version = ++listVersion;
+  const query: MailQuery = { ...scope(), search: search.value.trim(), unread };
+  const base = cache.get(mailboxId) ?? cache.get(undefined);
+  const last = page.items.at(-1);
+  if (more && last) query.before = [last.receivedAt, last.id];
+  loading = true;
+  updateTools();
+  try {
+    let result: MailPage;
+    if (!Object.values(query.snapshot).some(Boolean)) result = emptyPage();
+    else if (base && !base.hasMore) result = { items: base.items.filter(item => matches(item, query)), hasMore: false };
+    else if (!more && !query.search && !unread && cache.has(mailboxId)) result = cache.get(mailboxId)!;
+    else result = await repository.messages(query);
+    if (version !== listVersion) return;
+    page = more ? { items: [...page.items, ...result.items], hasMore: result.hasMore } : result;
+    if (!query.search && !unread) cache.set(mailboxId, page);
+    renderList();
+    if (!more) list.scrollTop = 0;
+  } catch (err) {
+    if (version === listVersion) {
+      toast(errorText(err));
+      if (!page.items.length) list.innerHTML = '<button class="more" data-action="retry">加载失败，点击重试</button>';
+    }
+  } finally {
+    if (version === listVersion) { loading = false; updateTools(); }
+  }
 }
 
-function detailMarkup(mail: MailDetail) {
-  const body = mail.html
-    ? `<iframe class="mail-html" title="邮件 HTML 正文" sandbox="" referrerpolicy="no-referrer" srcdoc="${escapeHtml(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'"><meta charset="utf-8">${mail.html}`)}"></iframe>`
-    : `<pre class="mail-text">${escapeHtml(mail.text || "（此邮件没有可显示的正文）")}</pre>`;
-  return `<article class="detail-card">
-    <div class="detail-toolbar"><button class="icon-button back-button" data-action="back" aria-label="返回邮件列表">← <span>返回</span></button><div class="detail-actions"><button class="icon-button" data-action="toggle-read" title="标记${mail.unread ? "已读" : "未读"}">${mail.unread ? "✓" : "◉"}<span>${mail.unread ? "标为已读" : "标为未读"}</span></button><button class="icon-button danger-action" data-action="delete">⌫<span>删除</span></button></div></div>
-    <div class="detail-content"><h2>${escapeHtml(mail.subject || "（无主题）")}</h2>
-      <div class="sender-block"><span class="sender-avatar large">${escapeHtml(senderName(mail.from).slice(0, 1).toUpperCase())}</span><div class="sender-meta"><strong>${escapeHtml(senderName(mail.from))}</strong><span>${escapeHtml(mail.from)}</span></div><time>${fullDate(mail.receivedAt)}</time></div>
-      <div class="mail-meta"><span>收件至</span><strong>${escapeHtml(mail.to)}</strong></div>
-      <div class="mail-body">${body}</div>
-      ${mail.attachments.length ? `<section class="attachment-section"><h3>附件 <small>${mail.attachments.length}</small></h3><div class="attachment-list">${mail.attachments.map((item) => `<a class="attachment-card" href="${repository.attachmentUrl(mail.id, item.id)}" ${repository.attachmentUrl(mail.id, item.id).startsWith("#") ? `data-demo-attachment="${escapeHtml(item.filename)}"` : "download"}><span class="file-icon">▤</span><span><strong>${escapeHtml(item.filename)}</strong><small>${fileSize(item.size)}</small></span><span class="download-icon">↓</span></a>`).join("")}</div></section>` : ""}
-    </div>
-  </article>`;
+async function refresh(id?: string, source?: HTMLElement) {
+  if (refreshing || pending.size || bulk) return;
+  refreshing = true;
+  source?.classList.add("spinning");
+  updateTools();
+  try {
+    const fresh = await repository.mailboxes(id);
+    if (id) {
+      if (!fresh[0]) throw new Error("邮箱地址不存在");
+      boxes = boxes.map(box => box.id === id ? fresh[0] : box);
+      cache.delete(id);
+      cache.delete(undefined);
+    } else {
+      boxes = fresh;
+      cache.clear();
+    }
+    renderSidebar();
+    if (!id || inScope(id)) await loadList();
+    if (source && id && mailboxId && mailboxId !== id) toast(`${fresh[0].localPart} 已刷新`);
+  } catch (err) {
+    toast(errorText(err));
+    if (!boxes.length) list.innerHTML = '<button class="more" data-action="refresh-all">加载失败，点击重试</button>';
+  } finally {
+    refreshing = false;
+    source?.classList.remove("spinning");
+    updateTools();
+  }
 }
 
-function render() {
-  const activeBox = state.boxes.find((box) => box.id === state.selectedBox);
-  const totalUnread = state.boxes.reduce((sum, box) => sum + box.unreadCount, 0);
-  const anyMailboxActive = state.boxes.some((box) => box.active);
-  const logoutUrl = new URL("/cdn-cgi/access/logout", location.origin);
-  logoutUrl.searchParams.set("returnTo", `${location.origin}/`);
-  const logoutLink = location.hostname.startsWith("mail.")
-    ? `<a class="logout-button" href="${escapeHtml(logoutUrl.toString())}" title="退出 Cloudflare Access 会话"><span class="logout-icon" aria-hidden="true">⇥</span><span class="logout-label">退出登录</span></a>`
-    : "";
-  app.innerHTML = `<div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">c</div><span>收件台</span>${activeBox ? `<button class="brand-pause" data-toggle-mailbox="${escapeHtml(activeBox.id)}" data-active="${String(activeBox.active)}" title="${activeBox.active ? "暂停此地址收件" : "恢复此地址收件"}">${activeBox.active ? "暂停" : "恢复"}</button>` : state.boxes.length ? `<button class="brand-pause" data-toggle-all="true" data-active="${String(anyMailboxActive)}" title="${anyMailboxActive ? "暂停所有地址" : "恢复所有地址"}">${anyMailboxActive ? "全部暂停" : "全部恢复"}</button>` : ""}</div>
-      <nav class="primary-nav" aria-label="收件导航">
-        <button class="nav-row ${state.selectedBox === null && !state.unreadOnly ? "is-current" : ""}" data-action="all"><span class="nav-icon">▤</span>所有邮件</button>
-        <button class="nav-row ${state.unreadOnly ? "is-current" : ""}" data-action="unread"><span class="nav-icon">✳</span>未读邮件${totalUnread ? `<span class="nav-count">${totalUnread}</span>` : ""}</button>
-      </nav>
-      <div class="section-label"><span>我的地址</span><button class="tiny-add" data-action="new-box" aria-label="新增地址"></button></div>
-      <div class="mailbox-list">${state.boxes.map(mailboxMarkup).join("") || `<p class="side-empty">还没有收件地址</p>`}</div>
-      ${logoutLink ? `<div class="sidebar-footer">${logoutLink}</div>` : ""}
-    </aside>
-    <main class="main-area">
-      <header class="topbar"><div class="mobile-brand"><span class="brand-mark">c</span>收件台</div></header>
-      <section class="workspace ${state.selected ? "has-detail" : ""}">
-        <div class="inbox-panel"><div class="inbox-toolbar"><label class="search-box"><span>⌕</span><input id="search" type="search" placeholder="搜索发件人、主题或地址" value="${escapeHtml(state.query)}" autocomplete="off"></label><button class="filter-button ${state.unreadOnly ? "filter-active" : ""}" data-action="unread" title="筛选未读邮件">☷ <span>未读</span></button></div>
-          ${state.error ? `<div class="error-panel"><strong>暂时无法加载邮件</strong><p>${escapeHtml(state.error)}</p><button class="pure-button" data-action="refresh">重试</button></div>` : state.loading ? `<div class="loading-panel"><span class="loader"></span><span>正在整理收件箱…</span></div>` : state.messages.length ? `<div class="message-list">${state.messages.map(messageMarkup).join("")}</div>` : `<div class="empty-state"><div class="empty-icon">✉</div><h3>${state.query ? "没有匹配的邮件" : "收件箱还很安静"}</h3><p>${state.query ? "试试其他关键词。" : "邮件到达后会自动出现在这里。"}</p></div>`}
-        </div>
-        <div class="detail-panel">${state.selected ? detailMarkup(state.selected) : `<div class="detail-placeholder">选择一封邮件查看</div>`}</div>
-      </section>
-    </main>
-  </div>
-  ${state.modal ? `<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button class="modal-close" data-action="close-modal" aria-label="关闭">×</button><div class="modal-symbol">＋</div><div class="eyebrow">NEW ADDRESS</div><h2 id="modal-title">创建收件地址</h2><p>为不同用途创建独立地址，邮件会自动归入对应收件箱。</p><form id="mailbox-form"><label for="local-part">邮箱地址</label><div class="address-input"><input id="local-part" name="localPart" placeholder="例如 hello" maxlength="64" required pattern="[a-zA-Z0-9][a-zA-Z0-9._+-]{0,63}" autocomplete="off"><span>@${escapeHtml(state.domain)}</span></div><small class="form-help">允许字母、数字、点、下划线、加号和连字符。</small><div class="form-error" id="form-error"></div><div class="modal-actions"><button type="button" class="pure-button cancel-button" data-action="close-modal">取消</button><button type="submit" class="pure-button new-button">创建地址</button></div></form></section></div>` : ""}
-  <div class="toast" id="toast" role="status"></div>`;
-  bindEvents();
+function showDetail(mail?: MailDetail) {
+  ++detailVersion;
+  selected = mail;
+  app.classList.toggle("reading", !!mail);
+  list.querySelector('[aria-current="true"]')?.setAttribute("aria-current", "false");
+  if (mail) list.querySelector(`[data-id="${CSS.escape(mail.id)}"]`)?.setAttribute("aria-current", "true");
+  reader.innerHTML = mail ? detailMarkup(mail) : `<div class="empty">${icon("open")}选择一封邮件查看</div>`;
+  updateTools();
 }
 
-function toast(message: string) {
-  const node = document.querySelector<HTMLDivElement>("#toast");
-  if (!node) return;
-  node.textContent = message;
-  node.classList.add("is-visible");
-  window.setTimeout(() => node.classList.remove("is-visible"), 2600);
+function select(id?: string, onlyUnread = false) {
+  app.classList.remove("drawer");
+  mailboxId = id;
+  unread = onlyUnread;
+  showDetail();
+  renderSidebar();
+  page = emptyPage();
+  list.innerHTML = "";
+  return loadList();
 }
 
-function bindEvents() {
-  app.querySelectorAll<HTMLElement>("[data-action]").forEach((node) => node.addEventListener("click", async (event) => {
-    const action = node.dataset.action;
-    if (action === "close-modal" && node.classList.contains("modal-backdrop") && event.target !== node) return;
-    if (action === "new-box") { state.modal = true; render(); document.querySelector<HTMLInputElement>("#local-part")?.focus(); return; }
-    if (action === "close-modal") { state.modal = false; render(); return; }
-    if (action === "all") { state.selectedBox = null; state.unreadOnly = false; state.selected = null; await refresh(); return; }
-    if (action === "unread") { state.unreadOnly = !state.unreadOnly; state.selected = null; await refresh(); return; }
-    if (action === "refresh") { await refresh(); return; }
-    if (action === "back") { state.selected = null; render(); return; }
-    if (action === "toggle-read" && state.selected) {
-      await repository.setRead(state.selected.id, state.selected.unread);
-      state.selected.unread = !state.selected.unread;
-      await refresh();
-      state.selected = await repository.message(state.selected.id).catch(() => null);
-      render();
+function eachSummary(fn: (mail: MailSummary) => void) {
+  for (const data of new Set([page, ...cache.values()])) data.items.forEach(fn);
+  details.forEach(fn);
+  if (selected) fn(selected);
+}
+
+function changeCount(mail: MailSummary, delta: number) {
+  const box = boxes.find(item => item.id === mail.mailboxId);
+  if (!box) return;
+  box.unreadCount = Math.max(0, box.unreadCount + delta);
+  el(`[data-action="box"][data-id="${CSS.escape(box.id)}"] .count`).textContent = String(box.unreadCount || "");
+  el('[data-action="unread"] .count').textContent = String(count() || "");
+}
+
+// Keep the current row in place even in the unread view until the next filter/refresh.
+function patchUnread(mail: MailDetail, value: boolean) {
+  if (mail.unread === value) return;
+  changeCount(mail, value ? 1 : -1);
+  mail.unread = value;
+  eachSummary(item => { if (item.id === mail.id) item.unread = value; });
+  const row = list.querySelector<HTMLElement>(`[data-id="${CSS.escape(mail.id)}"]`);
+  if (row) row.dataset.unread = String(value);
+  updateTools();
+}
+
+async function toggleRead(mail: MailDetail) {
+  if (pending.has(mail.id) || bulk) return;
+  const wasUnread = mail.unread;
+  pending.add(mail.id);
+  patchUnread(mail, !wasUnread);
+  try { await repository.setRead(mail.id, wasUnread); }
+  catch (err) { patchUnread(mail, wasUnread); throw err; }
+  finally { pending.delete(mail.id); updateTools(); }
+}
+
+async function openMessage(id: string) {
+  if (selected?.id === id) { ++detailVersion; return; }
+  const version = ++detailVersion;
+  const mail = details.get(id) || await repository.message(id);
+  if (version !== detailVersion) return;
+  if (details.size >= 8) details.delete(details.keys().next().value!);
+  const summary = page.items.find(item => item.id === id);
+  if (summary) mail.unread = summary.unread;
+  details.set(id, mail);
+  showDetail(mail);
+  if (mail.unread) await toggleRead(mail);
+}
+
+async function markAll() {
+  const target = scope();
+  bulk = true;
+  updateTools();
+  try {
+    await repository.markAllRead(target);
+    const included = (id: string) => Object.hasOwn(target.snapshot, id);
+    for (const box of boxes) if (included(box.id)) box.unreadCount = 0;
+    eachSummary(mail => { if (included(mail.mailboxId)) mail.unread = false; });
+    for (const row of list.querySelectorAll<HTMLElement>('[data-unread="true"]')) {
+      if (!page.items.find(item => item.id === row.dataset.id)?.unread) row.dataset.unread = "false";
+    }
+    if (unread && mailboxId === target.mailboxId) { page = emptyPage(); renderList(); }
+    renderSidebar();
+    toast("已全部标为已读");
+  } finally { bulk = false; updateTools(); }
+}
+
+async function remove(mail: MailDetail) {
+  if (!confirm("确定删除这封邮件及其附件吗？")) return;
+  pending.add(mail.id);
+  updateTools();
+  try {
+    await repository.deleteMessage(mail.id);
+    if (mail.unread) changeCount(mail, -1);
+    details.delete(mail.id);
+    for (const data of new Set([page, ...cache.values()])) data.items = data.items.filter(item => item.id !== mail.id);
+    if (selected === mail) showDetail();
+    list.querySelector(`[data-id="${CSS.escape(mail.id)}"]`)?.remove();
+    if (!page.items.length) renderList();
+    toast("邮件已删除");
+  } finally { pending.delete(mail.id); updateTools(); }
+}
+
+async function pause() {
+  const box = activeBox();
+  const active = !(box?.active ?? boxes.some(item => item.active));
+  const target = box?.id;
+  await repository.setMailboxActive(target, active);
+  for (const item of boxes) if (!target || item.id === target) item.active = active;
+  renderSidebar();
+  toast(active ? "已恢复收件" : "已暂停收件");
+}
+
+let objectUrl = "";
+let controller: AbortController | undefined;
+preview.addEventListener("close", () => {
+  controller?.abort();
+  el("#media").replaceChildren();
+  URL.revokeObjectURL(objectUrl);
+});
+async function previewFile(mail: MailDetail, file: Attachment) {
+  const type = previewType(file.contentType);
+  if (!type) return;
+  const media = el("#media");
+  const name = document.createElement("strong");
+  name.textContent = file.filename;
+  el("#preview header").innerHTML = "";
+  el("#preview header").appendChild(name);
+  el("#preview header").insertAdjacentHTML("beforeend", download(mail.id, file) + button("close-preview", "close", "关闭预览"));
+  media.textContent = "正在加载…";
+  preview.showModal();
+  controller = new AbortController();
+  const { signal } = controller;
+  try {
+    const url = repository.attachmentUrl(mail.id, file.id);
+    const response = await fetch(url.startsWith("/") ? url + "?inline=1" : url, { signal });
+    if (!response.ok || previewType(response.headers.get("content-type") || "") !== type) throw new Error();
+    const data = await response.blob();
+    if (signal.aborted) return;
+    if (type.startsWith("text/")) {
+      const pre = document.createElement("pre");
+      const limit = 512 * 1024;
+      pre.textContent = await data.slice(0, limit).text() + (data.size > limit ? "\n…仅预览前 512 KB，请下载查看完整内容。" : "");
+      if (!signal.aborted) media.replaceChildren(pre);
+    } else {
+      const node = type.startsWith("image/") ? document.createElement("img") : document.createElement("video");
+      if (node instanceof HTMLVideoElement) node.controls = true;
+      node.onerror = () => { if (!signal.aborted) media.textContent = "浏览器无法预览，请下载查看"; };
+      node.src = objectUrl = URL.createObjectURL(data);
+      media.replaceChildren(node);
+    }
+  } catch {
+    if (!signal.aborted) media.textContent = "预览失败，请下载查看";
+  }
+}
+
+async function handleAction(node: HTMLButtonElement) {
+  const id = node.dataset.id;
+  switch (node.dataset.action) {
+    case "menu": app.classList.add("drawer"); return;
+    case "close-nav": app.classList.remove("drawer"); return;
+    case "all": return select();
+    case "unread": return select(undefined, true);
+    case "box": return select(id);
+    case "filter": return select(mailboxId, !unread);
+    case "refresh-all": return refresh(undefined, node);
+    case "refresh-box": return refresh(id, node);
+    case "refresh": return refresh(mailboxId, node);
+    case "more": if (!loading) return loadList(true); return;
+    case "retry": return loadList();
+    case "open": return openMessage(id!);
+    case "back": return showDetail();
+    case "read": if (selected) return toggleRead(selected); return;
+    case "read-all": return markAll();
+    case "delete": if (selected) return remove(selected); return;
+    case "pause": return pause();
+    case "new":
+      el("#form-error").textContent = "";
+      el<HTMLFormElement>("#mailbox-form").reset();
+      create.showModal();
       return;
-    }
-    if (action === "delete" && state.selected) {
-      const id = state.selected.id;
-      if (confirm("确定删除这封邮件及其附件吗？")) { await repository.deleteMessage(id); state.selected = null; await refresh(); toast("邮件已删除"); }
-    }
-  }));
-  app.querySelectorAll<HTMLButtonElement>("[data-box]").forEach((node) => node.addEventListener("click", async () => { state.selectedBox = node.dataset.box!; state.unreadOnly = false; state.selected = null; await refresh(); }));
-  app.querySelectorAll<HTMLButtonElement>("[data-toggle-mailbox]").forEach((node) => node.addEventListener("click", async () => {
-    const active = node.dataset.active === "true";
-    try {
-      await repository.setMailboxActive(node.dataset.toggleMailbox!, !active);
-      await refresh();
-      toast(active ? "地址已暂停收件" : "地址已恢复收件");
-    } catch (error) { toast(error instanceof Error ? error.message : "更新地址失败"); }
-  }));
-  app.querySelectorAll<HTMLButtonElement>("[data-toggle-all]").forEach((node) => node.addEventListener("click", async () => {
-    const shouldActivate = node.dataset.active !== "true";
-    try {
-      await Promise.all(state.boxes.map((box) => repository.setMailboxActive(box.id, shouldActivate)));
-      await refresh();
-      toast(shouldActivate ? "所有地址已恢复收件" : "所有地址已暂停收件");
-    } catch (error) { toast(error instanceof Error ? error.message : "更新地址失败"); }
-  }));
-  app.querySelectorAll<HTMLButtonElement>("[data-message]").forEach((node) => node.addEventListener("click", async () => {
-    const id = node.dataset.message!;
-    try {
-      state.selected = await repository.message(id);
-      if (state.selected.unread) { await repository.setRead(id, true); state.selected.unread = false; }
-      await refresh();
-      state.selected = await repository.message(id).catch(() => state.selected);
-      render();
-    } catch (error) { toast(error instanceof Error ? error.message : "无法打开邮件"); }
-  }));
-  app.querySelectorAll<HTMLElement>("[data-demo-attachment]").forEach((node) => node.addEventListener("click", (event) => { event.preventDefault(); toast(`原型演示：${node.dataset.demoAttachment}`); }));
-  document.querySelector<HTMLInputElement>("#search")?.addEventListener("input", (event) => {
-    const target = event.currentTarget as HTMLInputElement;
-    state.query = target.value;
-    window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => void refresh(true), 180);
-  });
-  document.querySelector<HTMLFormElement>("#mailbox-form")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const input = form.elements.namedItem("localPart") as HTMLInputElement;
-    try {
-      await repository.createMailbox(input.value);
-      state.modal = false;
-      state.selectedBox = null;
-      await refresh();
-      toast("收件地址已创建");
-    } catch (error) {
-      const errorNode = document.querySelector<HTMLDivElement>("#form-error");
-      if (errorNode) errorNode.textContent = error instanceof Error ? error.message : "创建失败";
-    }
-  });
+    case "cancel": return create.close();
+    case "preview": if (selected) return previewFile(selected, selected.attachments.find(file => file.id === id)!); return;
+    case "close-preview": return preview.close();
+    case "demo": return toast("演示附件，暂无下载文件");
+  }
 }
-let searchTimer = 0;
 
-async function openMessageIfRequested() {
+app.addEventListener("click", async event => {
+  const node = (event.target as Element).closest<HTMLButtonElement>("[data-action]");
+  if (!node) return;
+  event.preventDefault();
+  if (node.dataset.action === "pause") node.disabled = true;
+  try { await handleAction(node); }
+  catch (err) { toast(errorText(err)); }
+  finally { if (node.dataset.action === "pause") node.disabled = false; }
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !create.open && !preview.open) app.classList.remove("drawer");
+});
+search.addEventListener("input", () => {
+  ++listVersion;
+  clearTimeout(searchTimer);
+  updateTools();
+  searchTimer = window.setTimeout(() => { showDetail(); void loadList(); }, 300);
+});
+el("#mailbox-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const submit = el<HTMLButtonElement>('#create [type="submit"]');
+  submit.disabled = true;
+  try {
+    const box = await repository.createMailbox(el<HTMLInputElement>("#local-part").value);
+    boxes.unshift(box);
+    create.close();
+    renderSidebar();
+    toast("收件地址已创建");
+  } catch (err) { el("#form-error").textContent = errorText(err); }
+  finally { submit.disabled = false; }
+});
+
+renderSidebar();
+showDetail();
+void repository.domain().then(domain => { el("#domain").textContent = "@" + domain; }).catch(err => toast(errorText(err)));
+void refresh().then(() => {
   const id = new URLSearchParams(location.search).get("message");
-  if (!id) return;
-  try { state.selected = await repository.message(id); } catch { /* no-op */ }
-}
-
-void refresh().then(openMessageIfRequested).then(render);
+  if (id) return openMessage(id);
+}).catch(err => toast(errorText(err)));
