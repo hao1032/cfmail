@@ -76,11 +76,11 @@ await ensureR2("cfmail-mail");
 const configPath = new URL("../wrangler.jsonc", import.meta.url);
 const config = JSON.parse(await readFile(configPath, "utf8"));
 config.vars = { ...config.vars, MAIL_DOMAIN: domain };
-config.routes = [{ pattern: `mail.${domain}/*`, zone_name: domain }];
+config.routes = [{ pattern: `mail.${domain}`, custom_domain: true }];
 config.addresses = [`*@${domain}`];
 config.d1_databases = config.d1_databases.map((binding) =>
   binding.database_name === "cfmail-db" ? { ...binding, database_id: database.uuid } : binding,
 );
 await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
 console.log(`Cloudflare 资源已就绪：D1 cfmail-db (${database.uuid})、R2 cfmail-mail。`);
-console.log(`已配置 Worker 路由 mail.${domain}/* 和收件 catch-all *@${domain}。`);
+console.log(`已配置 Worker Custom Domain mail.${domain} 和收件 catch-all *@${domain}。`);

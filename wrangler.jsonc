@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-26",
   "workers_dev": false,
   "routes": [
-    { "pattern": "mail.REPLACE_WITH_YOUR_DOMAIN/*", "zone_name": "REPLACE_WITH_YOUR_DOMAIN" }
+    { "pattern": "mail.REPLACE_WITH_YOUR_DOMAIN", "custom_domain": true }
   ],
   "vars": {
     "MAIL_DOMAIN": "REPLACE_WITH_YOUR_DOMAIN"
