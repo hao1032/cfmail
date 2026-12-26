@@ -89,6 +89,11 @@ function render() {
   const activeBox = state.boxes.find((box) => box.id === state.selectedBox);
   const totalUnread = state.boxes.reduce((sum, box) => sum + box.unreadCount, 0);
   const anyMailboxActive = state.boxes.some((box) => box.active);
+  const logoutUrl = new URL("/cdn-cgi/access/logout", location.origin);
+  logoutUrl.searchParams.set("returnTo", `${location.origin}/`);
+  const logoutLink = location.hostname.startsWith("mail.")
+    ? `<a class="logout-button" href="${escapeHtml(logoutUrl.toString())}" title="退出 Cloudflare Access 会话"><span class="logout-icon" aria-hidden="true">⇥</span><span class="logout-label">退出登录</span></a>`
+    : "";
   app.innerHTML = `<div class="app-shell">
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark">c</div><span>收件台</span>${activeBox ? `<button class="brand-pause" data-toggle-mailbox="${escapeHtml(activeBox.id)}" data-active="${String(activeBox.active)}" title="${activeBox.active ? "暂停此地址收件" : "恢复此地址收件"}">${activeBox.active ? "暂停" : "恢复"}</button>` : state.boxes.length ? `<button class="brand-pause" data-toggle-all="true" data-active="${String(anyMailboxActive)}" title="${anyMailboxActive ? "暂停所有地址" : "恢复所有地址"}">${anyMailboxActive ? "全部暂停" : "全部恢复"}</button>` : ""}</div>
@@ -98,6 +103,7 @@ function render() {
       </nav>
       <div class="section-label"><span>我的地址</span><button class="tiny-add" data-action="new-box" aria-label="新增地址"></button></div>
       <div class="mailbox-list">${state.boxes.map(mailboxMarkup).join("") || `<p class="side-empty">还没有收件地址</p>`}</div>
+      ${logoutLink ? `<div class="sidebar-footer">${logoutLink}</div>` : ""}
     </aside>
     <main class="main-area">
       <header class="topbar"><div class="mobile-brand"><span class="brand-mark">c</span>收件台</div></header>

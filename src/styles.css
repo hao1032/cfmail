@@ -45,6 +45,11 @@ button { cursor: pointer; }
 .mailbox-copy span { overflow: hidden; color: #39485d; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .count-pill { margin-left: auto; padding: 2px 6px; border-radius: 9px; color: #fff; background: #4f8edf; font-size: 10px; }
 .side-empty { padding: 3px 8px; color: #a4adba; font-size: 12px; }
+.sidebar-footer { margin-top: auto; padding-top: 12px; }
+.logout-button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; color: #7e8b9b; background: transparent; font-size: 11px; text-decoration: none; }
+.logout-button:hover { border-color: #e8edf2; color: #b45059; background: #fff; }
+.logout-icon { display: grid; place-items: center; width: 18px; color: #8e9aab; font-size: 16px; line-height: 1; }
+.logout-button:hover .logout-icon { color: #b45059; }
 .main-area { min-height: 100vh; margin-left: 242px; padding: 12px 28px 24px; }
 .topbar { display: flex; align-items: center; height: 0; }
 .mobile-brand { display: none; }
@@ -172,6 +177,9 @@ button { cursor: pointer; }
   .brand-pause { width: 27px; height: 27px; padding: 0; overflow: hidden; font-size: 0; }
   .brand-pause::before { content: "Ⅱ"; color: #778597; font-size: 10px; }
   .brand-pause[data-active="false"]::before { content: "▶"; }
+  .sidebar-footer { width: 100%; }
+  .logout-button { justify-content: center; width: 100%; height: 36px; padding: 0; }
+  .logout-label { display: none; }
 }
 @media (max-width: 520px) {
   .sidebar { width: 55px; padding-inline: 6px; }
