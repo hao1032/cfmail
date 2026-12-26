@@ -96,7 +96,7 @@ function render() {
         <button class="nav-row ${state.selectedBox === null && !state.unreadOnly ? "is-current" : ""}" data-action="all"><span class="nav-icon">▤</span>所有邮件</button>
         <button class="nav-row ${state.unreadOnly ? "is-current" : ""}" data-action="unread"><span class="nav-icon">✳</span>未读邮件${totalUnread ? `<span class="nav-count">${totalUnread}</span>` : ""}</button>
       </nav>
-      <div class="section-label"><span>我的地址</span><button class="tiny-add" data-action="new-box" aria-label="新增地址">＋</button></div>
+      <div class="section-label"><span>我的地址</span><button class="tiny-add" data-action="new-box" aria-label="新增地址"></button></div>
       <div class="mailbox-list">${state.boxes.map(mailboxMarkup).join("") || `<p class="side-empty">还没有收件地址</p>`}</div>
     </aside>
     <main class="main-area">
