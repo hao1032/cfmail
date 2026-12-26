@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cfmail",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "inbox.REPLACE_WITH_YOUR_DOMAIN/*", "zone_name": "REPLACE_WITH_YOUR_DOMAIN" }
+  ],
+  "vars": {
+    "MAIL_DOMAIN": "REPLACE_WITH_YOUR_DOMAIN"
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cfmail-db",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "MAIL", "bucket_name": "cfmail-mail" }
+  ]
+}
